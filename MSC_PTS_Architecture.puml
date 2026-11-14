@@ -1,242 +1,190 @@
 @startuml
-title MSC-PTS - Need 1: Real-Time Notifications\nRefined Deployment Architecture (Observer + MVC)
+'title MSC-PTS - Need 1: Real-Time Notifications\nRefined Deployment Architecture (Observer + MVC)
 
 ' ==========================================
-' GLOBAL APPEARANCE
+' PORTRAIT APPEARANCE & SPACING
 ' ==========================================
 
+top to bottom direction
 skinparam backgroundColor #1D1D1D
 skinparam shadowing false
 skinparam defaultFontName Arial
 skinparam defaultFontColor #E5E5E5
 skinparam titleFontColor #E5E5E5
-skinparam titleFontSize 14
-skinparam linetype ortho
+skinparam titleFontSize 13
 skinparam nodesep 35
-skinparam ranksep 45
+skinparam ranksep 38
 skinparam ArrowColor #AAAAAA
 skinparam ArrowFontColor #DDDDDD
-skinparam ArrowFontSize 10
+skinparam ArrowFontSize 9
 
 skinparam node {
   BackgroundColor #292929
   BorderColor #777777
   FontColor #E5E5E5
   StereotypeFontColor #BBBBBB
+  FontSize 11
 }
 skinparam component {
   BackgroundColor #343434
   BorderColor #888888
   FontColor #E5E5E5
   StereotypeFontColor #66CCFF
+  FontSize 10
 }
 skinparam database {
   BackgroundColor #343434
   BorderColor #888888
   FontColor #E5E5E5
-  StereotypeFontColor #BBBBBB
+  FontSize 10
 }
 skinparam interface {
   BackgroundColor #444444
   BorderColor #999999
   FontColor #E5E5E5
   StereotypeFontColor #66CCFF
+  FontSize 10
 }
 skinparam actor {
   BackgroundColor #343434
   BorderColor #AAAAAA
   FontColor #E5E5E5
+  FontSize 10
 }
-skinparam note {
+skinparam legend {
   BackgroundColor #2B2B2B
   BorderColor #666666
   FontColor #E5E5E5
+  FontSize 9
 }
 
 ' ==========================================
-' BUSES (ORIGINATING & SUBSCRIBED)
+' TIER 1: BUSES (LOCKED IN TOP ROW)
 ' ==========================================
 
-node "Bus A (Originating Bus)" as BUS_A <<device>> {
-
-  node "Sensors and IP Cameras" as CAM_DEV_A <<device>> {
-    component "Video & Sensor\nCapture" as CAMERA_A
-  }
-
-  node "Onboard Computer" as OB_COMP_A <<device>> {
+together {
+  node "Bus A - Onboard Computer\n(Originating Bus)" as BUS_A <<device>> {
+    component "Sensors & IP Cameras" as CAMERA_A <<device>>
     component "ImageMetadataTagger" as CAPTURE_A
     component "OnboardTelemetryClient" as CLIENT_A
     component "BusAlertSubscriber" as OBSERVER_A <<ConcreteObserver>>
-    interface "IBusAlertObserver\n(IDriverFeedback)" as IOBS_A <<Observer>>
 
-    OBSERVER_A -up- IOBS_A
+    CAMERA_A -right-> CAPTURE_A : Raw image
+    CAPTURE_A -down-> CLIENT_A : Image + tags\n+ Bus A ID
+    CAPTURE_A -[hidden]right- OBSERVER_A
   }
 
-  CAMERA_A --> CAPTURE_A : <<onboard network>>\nRaw image + sensor data
-  CAPTURE_A --> CLIENT_A : Image message +\nmetadata text tags + Bus ID
-}
-
-node "Bus B (Subscribed Bus)" as BUS_B <<device>> {
-  node "Onboard Computer" as OB_COMP_B <<device>> {
+  node "Bus B - Onboard Computer" as BUS_B <<device>> {
     component "BusAlertSubscriber" as OBSERVER_B <<ConcreteObserver>>
-    interface "IBusAlertObserver\n(IDriverFeedback)" as IOBS_B <<Observer>>
-
-    OBSERVER_B -up- IOBS_B
   }
-}
 
-node "Bus N (Subscribed Bus)" as BUS_N <<device>> {
-  node "Onboard Computer" as OB_COMP_N <<device>> {
+  node "Bus N - Onboard Computer" as BUS_N <<device>> {
     component "BusAlertSubscriber" as OBSERVER_N <<ConcreteObserver>>
-    interface "IBusAlertObserver\n(IDriverFeedback)" as IOBS_N <<Observer>>
-
-    OBSERVER_N -up- IOBS_N
   }
 }
 
-' ==========================================
-' GPRS CELLULAR NETWORK
-' ==========================================
-
-node "GPRS Cellular Network" as GPRS <<network>>
+BUS_A -[hidden]right- BUS_B
+BUS_B -[hidden]right- BUS_N
 
 ' ==========================================
-' OPERATIONS CONTROL CENTER (OCC)
+' TIER 2: OPERATIONS CONTROL CENTER (OCC)
 ' ==========================================
 
 node "Operations Control Center (OCC)" as OCC {
 
-  ' ----------------------------------------
-  ' REAL-TIME SERVER
-  ' ----------------------------------------
   node "Real-Time Server" as RTS <<device>> {
+    ' Row 1 (Top): Ingestion (Left) & Observer Interface (Right)
+    component "ImageMessageIngestion" as INGEST
+    interface "IBusAlertObserver" as IOBS <<Observer>>
 
-    interface "ITelemetry" as ITELEMETRY
-    component "ImageMessageIngestionService" as INGEST
+    ' Row 2 (Middle): Analyzer (Left) & Subject (Right)
+    component "CriticalityAnalyzer" as ANALYSIS
+    component "BusNotificationSubject" as SUBJECT <<Subject>>
 
-    interface "IEventStream" as IEVENT
-    component "CriticalityAnalysisService" as ANALYSIS
-
-    component "BusNotificationDispatcher" as SUBJECT <<Subject>>
-    interface "INotificationSubscription" as ISUB <<Subject>>
-
-    component "CriticalImageController" as CONTROLLER <<MVC Controller>>
-    interface "ICriticalImageController\n(IMonitoring)" as ICTRL
-
+    ' Row 3 (Bottom): MVC Model (Left) & MVC Controller (Right)
     component "CriticalImageModel" as MODEL <<MVC Model>>
-    interface "ICriticalImageModel" as IMODEL
+    component "CriticalImageController" as CONTROLLER <<MVC Controller>>
 
-    INGEST -up- ITELEMETRY
-    ANALYSIS -left- IEVENT
-    INGEST ..> IEVENT : Tagged image\nmessage
-
-    SUBJECT -up- ISUB
-    CONTROLLER -down- ICTRL
-    MODEL -down- IMODEL
+    ' Lock 2-column grid inside Real-Time Server
+    INGEST -[hidden]right- IOBS
+    ANALYSIS -[hidden]right- SUBJECT
+    MODEL -[hidden]right- CONTROLLER
   }
 
-  ' ----------------------------------------
-  ' DATA STORAGE SERVER
-  ' ----------------------------------------
   node "Data Storage Server" as STORAGE <<device>> {
-    interface "IDataAccess" as IDATA
-    database "TaggedImageMessageStore\n(Messages + Images + Tags)" as REPOSITORY
-
-    REPOSITORY -up- IDATA
+    database "TaggedImageStore\n(Messages + Images + Tags)" as REPOSITORY
   }
 
-  ' ----------------------------------------
-  ' OCC OPERATOR WORKSTATIONS
-  ' ----------------------------------------
-  node "OCC Operator Workstation 1" as WORKSTATION_1 <<device>> {
-    component "CriticalImageDashboardView" as VIEW_1 <<MVC View>>
-    interface "IViewUpdate" as IVIEW_1
-
-    VIEW_1 -up- IVIEW_1
+  node "OCC Workstation 1" as WORKSTATION_1 <<device>> {
+    component "CriticalImageView" as VIEW_1 <<MVC View>>
   }
 
-  node "OCC Operator Workstation 2" as WORKSTATION_2 <<device>> {
-    component "CriticalImageDashboardView" as VIEW_2 <<MVC View>>
-    interface "IViewUpdate" as IVIEW_2
-
-    VIEW_2 -up- IVIEW_2
+  node "OCC Workstation 2" as WORKSTATION_2 <<device>> {
+    component "CriticalImageView" as VIEW_2 <<MVC View>>
   }
+
+  STORAGE -[hidden]right- WORKSTATION_1
+  WORKSTATION_1 -[hidden]right- WORKSTATION_2
 }
 
 ' ==========================================
-' EXTERNAL HUMAN OPERATORS
+' TIER 3: HUMAN OPERATORS
 ' ==========================================
 
 actor "OCC Operator 1" as OPERATOR_1
 actor "OCC Operator 2" as OPERATOR_2
 
-OPERATOR_1 --> VIEW_1 : Inspects CRITICAL images\n& triggers actions
-OPERATOR_2 --> VIEW_2 : Inspects CRITICAL images\n& triggers actions
-
 ' ==========================================
-' NETWORK & COMPONENT INTERACTIONS
+' 1. CAPTURE, ARRIVAL & STORAGE (Req a, b)
 ' ==========================================
 
-' 1. Message Capture & Arrival via GPRS (Req a & b)
-CLIENT_A ..> GPRS : <<GPRS>>
-GPRS ..> ITELEMETRY : <<secure WAN>>\nsendImageMessage(msg, tags, busId)
-
-' 2. Persistence (Req b)
-INGEST ..> IDATA : <<LAN>>\nStore message, image & text tags
-
-' 3. Criticality Processing (Req c)
-ANALYSIS --> SUBJECT : evaluateCriticality()\n[GENERALINTEREST | CRITICAL]
-ANALYSIS --> MODEL : pushCriticalAlert(msgId, busId, tags)
-
-' 4. Observer Pattern: Subscription & Notification Routing (Req d)
-OBSERVER_A ..> ISUB : subscribe(busA_Id)
-OBSERVER_B ..> ISUB : subscribe(busB_Id)
-OBSERVER_N ..> ISUB : subscribe(busN_Id)
-
-SUBJECT ..> IOBS_A : update(notification)\n[CRITICAL -> Originating Bus A only]\n[GENERALINTEREST -> Broadcast]
-SUBJECT ..> IOBS_B : update(notification)\n[GENERALINTEREST -> Broadcast]
-SUBJECT ..> IOBS_N : update(notification)\n[GENERALINTEREST -> Broadcast]
-
-' 5. MVC Pattern: Visualizing CRITICAL Images (Req e)
-VIEW_1 ..> ICTRL : <<LAN>>\nUser actions (acknowledge / filter)
-VIEW_2 ..> ICTRL : <<LAN>>\nUser actions (acknowledge / filter)
-
-CONTROLLER --> MODEL : updateState() / selectViewQuery()
-
-MODEL ..> IDATA : <<LAN>>\nFetch CRITICAL image & metadata tags
-
-MODEL ..> IVIEW_1 : <<LAN>>\nnotifyViews() / renderCriticalImage()
-MODEL ..> IVIEW_2 : <<LAN>>\nnotifyViews() / renderCriticalImage()
-
-VIEW_1 ..> IMODEL : <<LAN>>\ngetCriticalImageState()
-VIEW_2 ..> IMODEL : <<LAN>>\ngetCriticalImageState()
+CLIENT_A -down-> INGEST : <<GPRS>>\nImage + tags + Bus A ID
+INGEST -down-> ANALYSIS : Incoming message
 
 ' ==========================================
-' LAYOUT CONSTRAINTS & NOTES
+' 2. CRITICALITY ANALYSIS (Req c)
 ' ==========================================
 
-BUS_A -[hidden]right- BUS_B
-BUS_B -[hidden]right- BUS_N
+ANALYSIS -right-> SUBJECT : Classify:\nGENERALINTEREST |\nCRITICAL
+ANALYSIS -down-> MODEL : Critical image\n+ Bus A ID
 
-RTS -[hidden]down- STORAGE
-WORKSTATION_1 -[hidden]right- WORKSTATION_2
+' ==========================================
+' 3. OBSERVER PATTERN (Req d - Bidirectional)
+' ==========================================
 
-note right of SUBJECT
-  **OBSERVER ROUTING POLICY:**
-  * **GENERALINTEREST:**
-    Calls ""update()"" on all subscribed
-    ""IBusAlertObserver"" instances (Bus A, B, ... N).
-  * **CRITICAL:**
-    Filters subscriber registry by originating ""busId""
-    and calls ""update()"" **only** on Bus A.
-end note
+OBSERVER_A <.down.> IOBS : CRITICAL (Bus A only)\n& GENERALINTEREST
+OBSERVER_B <.down.> IOBS : GENERALINTEREST\n(Broadcast)
+OBSERVER_N <.down.> IOBS : GENERALINTEREST\n(Broadcast)
 
-note bottom of STORAGE
-  **MVC SYNCHRONIZATION:**
-  Both Operator Workstations share ""CriticalImageModel"".
-  When a **CRITICAL** image arrives, the Model notifies both
-  Views via ""IViewUpdate"" so Operators 1 and 2 visualize
-  critical images and text tags simultaneously in real time.
-end note
+SUBJECT -up-> IOBS : notifyObservers()
+
+' ==========================================
+' 4. STORAGE & MVC PATTERN (Req b, e)
+' ==========================================
+
+INGEST -down-> REPOSITORY : Store message,\nimage & tags
+MODEL -down-> REPOSITORY : Fetch CRITICAL\nimages & tags
+
+CONTROLLER -left-> MODEL : Update / Query
+
+MODEL -down-> VIEW_1 : Display CRITICAL\nimages & tags
+MODEL -down-> VIEW_2 : Display CRITICAL\nimages & tags
+
+VIEW_1 -up-> CONTROLLER : User actions
+VIEW_2 -up-> CONTROLLER : User actions
+
+OPERATOR_1 -up-> VIEW_1 : Inspects images
+OPERATOR_2 -up-> VIEW_2 : Inspects images
+
+' ==========================================
+' BOTTOM LEGEND (NO CROSSED LINES)
+' ==========================================
+
+' legend bottom
+'   **Notification & Visualization Routing Rules:**
+'   • **GENERALINTEREST (Observer):** ""BusNotificationSubject"" broadcasts via ""IBusAlertObserver"" to all subscribed buses (Bus A, Bus B, ... Bus N).
+'   • **CRITICAL (Observer):** ""BusNotificationSubject"" filters by originating Bus ID and notifies **only Bus A**.
+'   • **CRITICAL (MVC):** ""CriticalImageModel"" updates both ""CriticalImageView"" workstations simultaneously so Operators 1 & 2 inspect critical images.
+' endlegend
 
 @enduml
