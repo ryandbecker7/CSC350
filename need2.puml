@@ -1,0 +1,67 @@
+@startuml
+title Need 2: Historical Batch Travel Speed Analytics (UML Deployment Diagram)
+skinparam componentStyle uml2
+skinparam linetype ortho
+skinparam nodesep 60
+skinparam ranksep 60
+
+package "Historical Batch Processing Layer (Need 2 - Isolated from Live Stream)" {
+
+  node "Archival Storage Node\n<<Dedicated SAN / Object Store>>\n[Load: High Sequential Read I/O]" as storage {
+    artifact "Monthly_GPS_Logs.parquet\n(Multi-GB Dataset)" as gps_logs
+    artifact "Route_Geometry.geojson" as route_geo
+  }
+
+  node "Master / Coordinator Node\n<<Linux VM - High I/O & RAM>>\n[Load: Low CPU / Moderate Net I/O]" as master {
+    component "Task Partitioner &\nScheduler" as partitioner
+    queue "Workload Queue\n(Task Broker)" as task_queue
+    
+    partitioner -down-> task_queue : 2. Enqueue Partitioned Tasks\n(by LineID, Direction, Time)
+  }
+
+  node "Worker Compute Cluster (1..N Nodes)\n<<Containerized Linux Cluster - Multi-Core>>\n[Load: High CPU / Vectorized Math]" as cluster {
+    
+    node "Worker Node 1\n<<Private Local RAM - NORMA>>" as w1 {
+      component "SIMD Speed Calculator\n(Identical Kernel on Slice 1)" as calc1
+    }
+
+    node "Worker Node N\n<<Private Local RAM - NORMA>>" as wn {
+      component "SIMD Speed Calculator\n(Identical Kernel on Slice N)" as calcn
+    }
+  }
+
+  node "Analytics Results Store / OCC\n<<Relational / Time-Series DB>>\n[Load: Low Batch Write / Read Reporting]" as occ_db {
+    database "Historical_Route_Velocities" as vel_db
+  }
+
+  ' Connections
+  master -left-> storage : 1. Read File Metadata / Index\n(NFS / S3 Protocol)
+  
+  task_queue -down-> calc1 : 3. Pull Task Descriptor\n(TCP / Message Queue)
+  task_queue -down-> calcn : 3. Pull Task Descriptor\n(TCP / Message Queue)
+
+  calc1 -up-> storage : 4. Parallel Byte-Range Read\n(Read-Only Partition)
+  calcn -up-> storage : 4. Parallel Byte-Range Read\n(Read-Only Partition)
+
+  calc1 -down-> vel_db : 5. Write Aggregated Speeds\n(JDBC / Bulk Insert)
+  calcn -down-> vel_db : 5. Write Aggregated Speeds\n(JDBC / Bulk Insert)
+
+  ' Theoretical Notes required by Rubric
+  note bottom of cluster
+    <b>Flynn Taxonomy (SIMD):</b>
+    Implements SIMD at the data-parallel level. Every worker node executes 
+    the exact same velocity-calculation instruction pipeline simultaneously 
+    across non-overlapping partitions of GPS logs.
+    <i>(Note: Physically deployed across independent nodes [MIMD], 
+    operating computationally as lockstep data-parallel SIMD).</i>
+  end note
+
+  note right of cluster
+    <b>Memory Model (NORMA):</b>
+    No Remote Memory Access (shared-nothing). Each worker uses 
+    private local RAM with zero shared memory buses, coordinating 
+    solely via message queues and immutable storage reads to 
+    prevent lock contention and allow linear horizontal scaling.
+  end note
+}
+@enduml
