@@ -101,7 +101,7 @@ package "Historical Batch Processing Layer (Need 2 - Isolated from Live Stream)"
     component "Task Partitioner &\nScheduler\nGroup by Bus / Trip; Order by Timestamp" as partitioner
     queue "Workload Queue\n(Task Broker)" as task_queue
 
-    partitioner -down-> task_queue : 2. Enqueue Partitioned Tasks\n(by LineID, Direction, Bus/Trip, Time)\nGPS Range + Previous Sample + Route Geometry Reference
+    partitioner -down-> task_queue : 2. Enqueue Partitioned Tasks\n(by LineID, Direction, Bus/Trip, Time)\nJob / Task ID + GPS Range + Previous Sample\n+ Route Geometry Reference
   }
 
   node "Worker Compute Cluster (1..N Nodes)\n<<Containerized Linux Cluster - Multi-Core>>\nMIMD Cluster / SPMD Workers\n[Load: High CPU / Vectorized Math]" as cluster {
@@ -115,8 +115,11 @@ package "Historical Batch Processing Layer (Need 2 - Isolated from Live Stream)"
     }
   }
 
-  node "Analytics Results Store / OCC\n<<Relational / Time-Series DB>>\n[Load: Low Batch Write / Read Reporting]" as occ_db {
-    database "Historical_Route_Velocities" as vel_db
+  node "Analytics Results Store / OCC\n<<Database / Batch Aggregation Server>>\n[Load: Batch Writes / Aggregation / Reporting]" as occ_db {
+    database "Historical_Route_Velocities\n(Task Partials + Final Route Summaries)" as vel_db
+    component "Route Summary Aggregator" as aggregator
+
+    aggregator -down-> vel_db : Read Saved Task Partials / Upsert Final Summaries
   }
 
   ' Layout constraints (invisible; no changes to diagram connections)
@@ -131,8 +134,8 @@ package "Historical Batch Processing Layer (Need 2 - Isolated from Live Stream)"
   calc1 -up-> storage : 4. Read Assigned Parquet Row Groups\nGPS Partition + Previous Sample\n+ Matching Route Geometry (Read-Only)
   calcn -up-> storage : 4. Read Assigned Parquet Row Groups\nGPS Partition + Previous Sample\n+ Matching Route Geometry (Read-Only)
 
-  calc1 -down-> vel_db : 5. Write Aggregated Speeds\n(JDBC / Bulk Insert)
-  calcn -down-> vel_db : 5. Write Aggregated Speeds\n(JDBC / Bulk Insert)
+  calc1 -down-> vel_db : 5. Upsert Task Partials with Job / Task ID\n(Distance and Elapsed-Time Totals; JDBC)
+  calcn -down-> vel_db : 5. Upsert Task Partials with Job / Task ID\n(Distance and Elapsed-Time Totals; JDBC)
 
   ' Theoretical Notes required by Rubric
   note as simd_note
@@ -165,6 +168,30 @@ package "Historical Batch Processing Layer (Need 2 - Isolated from Live Stream)"
     Workers can complete their tasks without waiting for other workers.
   end note
 
+  note as retry_note
+    <b>Task Completion & Retries:</b>
+    Workers acknowledge tasks only after results are committed.
+    Unacknowledged tasks are requeued after a timeout.
+    Retries retain the same job/task ID.
+  end note
+
+  note as results_note
+    <b>Duplicate Prevention:</b>
+    Store one partial per job ID, task ID and output group.
+    Enforce a unique key and atomically upsert each task's results.
+    Retrying replaces the same partial rather than adding it twice.
+  end note
+
+  note as aggregation_note
+    <b>Final Route Summaries:</b>
+    After all tasks in a job complete, combine saved partials
+    by line ID, direction and reporting time window.
+    Calculate travel speed as total distance / total elapsed time,
+    rather than averaging worker averages.
+    Upsert one final summary per job and output group so
+    rerunning aggregation does not duplicate results.
+  end note
+
   ' Keep the explanatory notes below the processing stages.
   occ_db -[hidden]down- simd_note
   simd_note -[hidden]right- norma_note
@@ -172,5 +199,11 @@ package "Historical Batch Processing Layer (Need 2 - Isolated from Live Stream)"
   cluster .. norma_note
   simd_note -[hidden]down- partition_note
   partitioner .. partition_note
+  task_queue .. retry_note
+  vel_db .. results_note
+  aggregator .. aggregation_note
+  partition_note -[hidden]right- retry_note
+  partition_note -[hidden]down- results_note
+  results_note -[hidden]right- aggregation_note
 }
 @enduml
