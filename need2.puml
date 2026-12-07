@@ -151,10 +151,10 @@ package "Historical Batch Processing Layer (Need 2 - Isolated from Live Stream)"
 
   note as norma_note
     <b>Memory Model (NORMA):</b>
-    No Remote Memory Access (shared-nothing). Each worker uses
-    private local RAM with zero shared memory buses, coordinating
-    solely via message queues and immutable storage reads to
-    prevent lock contention and allow linear horizontal scaling.
+    Each worker node has its own RAM. Workers communicate through 
+    messages and read shared archival storage. Adding workers can 
+    improve performance, but storage, network, and database 
+    capacity may limit scaling.
   end note
 
   note as partition_note
