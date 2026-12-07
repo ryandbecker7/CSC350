@@ -1,9 +1,94 @@
 @startuml
 title Need 2: Historical Batch Travel Speed Analytics (UML Deployment Diagram)
+
+' ==========================================
+' PORTRAIT APPEARANCE & SPACING
+' ==========================================
+
+top to bottom direction
+skinparam backgroundColor #1D1D1D
+skinparam shadowing false
+skinparam defaultFontName Arial
+skinparam defaultFontColor #E5E5E5
+skinparam titleFontColor #E5E5E5
+skinparam titleFontSize 13
+skinparam nodesep 160
+skinparam ranksep 180
+skinparam ArrowColor #AAAAAA
+skinparam ArrowFontColor #DDDDDD
+skinparam ArrowFontSize 12
+
+skinparam node {
+  BackgroundColor #292929
+  BorderColor #777777
+  FontColor #E5E5E5
+  StereotypeFontColor #BBBBBB
+  FontSize 14
+}
+skinparam component {
+  BackgroundColor #343434
+  BorderColor #888888
+  FontColor #E5E5E5
+  StereotypeFontColor #66CCFF
+  FontSize 12
+}
+skinparam database {
+  BackgroundColor #343434
+  BorderColor #888888
+  FontColor #E5E5E5
+  FontSize 12
+}
+skinparam interface {
+  BackgroundColor #444444
+  BorderColor #999999
+  FontColor #E5E5E5
+  StereotypeFontColor #66CCFF
+  FontSize 12
+}
+skinparam actor {
+  BackgroundColor #343434
+  BorderColor #AAAAAA
+  FontColor #E5E5E5
+  FontSize 12
+}
+skinparam legend {
+  BackgroundColor #2B2B2B
+  BorderColor #666666
+  FontColor #E5E5E5
+  FontSize 9
+}
+
+skinparam package {
+  BackgroundColor #343434
+  BorderColor #888888
+  FontColor #E5E5E5
+  FontSize 12
+}
+
+skinparam artifact {
+  BackgroundColor #343434
+  BorderColor #888888
+  FontColor #E5E5E5
+  FontSize 12
+}
+
+skinparam queue {
+  BackgroundColor #343434
+  BorderColor #888888
+  FontColor #E5E5E5
+  FontSize 12
+}
+
+skinparam note {
+  BackgroundColor #343434
+  BorderColor #888888
+  FontColor #E5E5E5
+  FontSize 12
+}
+
 skinparam componentStyle uml2
-skinparam linetype ortho
-skinparam nodesep 60
-skinparam ranksep 60
+skinparam linetype polyline
+skinparam padding 12
 
 package "Historical Batch Processing Layer (Need 2 - Isolated from Live Stream)" {
 
@@ -15,12 +100,12 @@ package "Historical Batch Processing Layer (Need 2 - Isolated from Live Stream)"
   node "Master / Coordinator Node\n<<Linux VM - High I/O & RAM>>\n[Load: Low CPU / Moderate Net I/O]" as master {
     component "Task Partitioner &\nScheduler" as partitioner
     queue "Workload Queue\n(Task Broker)" as task_queue
-    
+
     partitioner -down-> task_queue : 2. Enqueue Partitioned Tasks\n(by LineID, Direction, Time)
   }
 
   node "Worker Compute Cluster (1..N Nodes)\n<<Containerized Linux Cluster - Multi-Core>>\n[Load: High CPU / Vectorized Math]" as cluster {
-    
+
     node "Worker Node 1\n<<Private Local RAM - NORMA>>" as w1 {
       component "SIMD Speed Calculator\n(Identical Kernel on Slice 1)" as calc1
     }
@@ -34,9 +119,12 @@ package "Historical Batch Processing Layer (Need 2 - Isolated from Live Stream)"
     database "Historical_Route_Velocities" as vel_db
   }
 
+  ' Layout constraints (invisible; no changes to diagram connections)
+  calc1 -[hidden]right- calcn
+
   ' Connections
   master -left-> storage : 1. Read File Metadata / Index\n(NFS / S3 Protocol)
-  
+
   task_queue -down-> calc1 : 3. Pull Task Descriptor\n(TCP / Message Queue)
   task_queue -down-> calcn : 3. Pull Task Descriptor\n(TCP / Message Queue)
 
@@ -47,21 +135,27 @@ package "Historical Batch Processing Layer (Need 2 - Isolated from Live Stream)"
   calcn -down-> vel_db : 5. Write Aggregated Speeds\n(JDBC / Bulk Insert)
 
   ' Theoretical Notes required by Rubric
-  note bottom of cluster
+  note as simd_note
     <b>Flynn Taxonomy (SIMD):</b>
-    Implements SIMD at the data-parallel level. Every worker node executes 
-    the exact same velocity-calculation instruction pipeline simultaneously 
+    Implements SIMD at the data-parallel level. Every worker node executes
+    the exact same velocity-calculation instruction pipeline simultaneously
     across non-overlapping partitions of GPS logs.
-    <i>(Note: Physically deployed across independent nodes [MIMD], 
+    <i>(Note: Physically deployed across independent nodes [MIMD],
     operating computationally as lockstep data-parallel SIMD).</i>
   end note
 
-  note right of cluster
+  note as norma_note
     <b>Memory Model (NORMA):</b>
-    No Remote Memory Access (shared-nothing). Each worker uses 
-    private local RAM with zero shared memory buses, coordinating 
-    solely via message queues and immutable storage reads to 
+    No Remote Memory Access (shared-nothing). Each worker uses
+    private local RAM with zero shared memory buses, coordinating
+    solely via message queues and immutable storage reads to
     prevent lock contention and allow linear horizontal scaling.
   end note
+
+  ' Keep the explanatory notes below the processing stages.
+  occ_db -[hidden]down- simd_note
+  simd_note -[hidden]right- norma_note
+  cluster .. simd_note
+  cluster .. norma_note
 }
 @enduml
