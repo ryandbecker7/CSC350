@@ -92,7 +92,7 @@ skinparam padding 12
 
 package "Historical Batch Processing Layer (Need 2 - Isolated from Live Stream)" {
 
-  node "Archival Storage Node\n<<Dedicated SAN / Object Store>>\n[Load: High Sequential Read I/O]" as storage {
+  node "Archival Storage Node\n<<Dedicated SAN / Object Store>>\nSeparate Physical Storage from Live Stream\n[Load: High Sequential Read I/O]" as storage {
     artifact "Monthly_GPS_Logs.parquet\n(Multi-GB Dataset)" as gps_logs
     artifact "Route_Geometry.geojson" as route_geo
   }
@@ -123,13 +123,13 @@ package "Historical Batch Processing Layer (Need 2 - Isolated from Live Stream)"
   calc1 -[hidden]right- calcn
 
   ' Connections
-  master -left-> storage : 1. Read File Metadata / Index\n(NFS / S3 Protocol)
+  master -left-> storage : 1. Read Parquet Metadata / Row-Group Locations\n(NFS / S3 Protocol)
 
   task_queue -down-> calc1 : 3. Pull Task Descriptor\n(TCP / Message Queue)
   task_queue -down-> calcn : 3. Pull Task Descriptor\n(TCP / Message Queue)
 
-  calc1 -up-> storage : 4. Parallel Byte-Range Read\nGPS Partition + Previous Sample\n+ Matching Route Geometry (Read-Only)
-  calcn -up-> storage : 4. Parallel Byte-Range Read\nGPS Partition + Previous Sample\n+ Matching Route Geometry (Read-Only)
+  calc1 -up-> storage : 4. Read Assigned Parquet Row Groups\nGPS Partition + Previous Sample\n+ Matching Route Geometry (Read-Only)
+  calcn -up-> storage : 4. Read Assigned Parquet Row Groups\nGPS Partition + Previous Sample\n+ Matching Route Geometry (Read-Only)
 
   calc1 -down-> vel_db : 5. Write Aggregated Speeds\n(JDBC / Bulk Insert)
   calcn -down-> vel_db : 5. Write Aggregated Speeds\n(JDBC / Bulk Insert)
