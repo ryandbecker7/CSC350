@@ -1,0 +1,239 @@
+@startuml PTS_Unified_Deployment
+title PTS — Unified Deployment Architecture\nNeed 1: Implemented Real-Time System | Need 2: Proposed Historical Analytics
+
+' Need 1 source baseline: mooshrooms123/SENG350-Lab3
+' Branch: final_project_deliverable(Need-1-Code)
+' Commit: 2a0557a546979d2ff44ab0864613a8f9514ab9c8
+' Requirements: Final Project Submission Specifications v2, sections 2–3.
+' This is the integrated submission view; earlier .puml files are working references.
+' Loads are qualitative design estimates, not measured benchmark results.
+' Need 2 technology choices and the analytics client are proposed, not existing code.
+
+scale max 3800 width
+top to bottom direction
+skinparam backgroundColor #1D1D1D
+skinparam shadowing false
+skinparam defaultFontName Arial
+skinparam defaultFontColor #E5E5E5
+skinparam defaultFontSize 13
+skinparam titleFontColor #E5E5E5
+skinparam titleFontSize 20
+skinparam ArrowColor #BBBBBB
+skinparam ArrowFontColor #EEEEEE
+skinparam ArrowFontSize 12
+skinparam nodesep 30
+skinparam ranksep 35
+skinparam padding 8
+skinparam linetype polyline
+skinparam componentStyle uml2
+skinparam packageStyle rectangle
+skinparam node {
+  BackgroundColor #292929
+  BorderColor #888888
+  FontColor #E5E5E5
+  StereotypeFontColor #66CCFF
+}
+skinparam component {
+  BackgroundColor #343434
+  BorderColor #888888
+  FontColor #E5E5E5
+  StereotypeFontColor #66CCFF
+}
+skinparam artifact {
+  BackgroundColor #343434
+  BorderColor #888888
+  FontColor #E5E5E5
+}
+skinparam database {
+  BackgroundColor #343434
+  BorderColor #888888
+  FontColor #E5E5E5
+}
+skinparam queue {
+  BackgroundColor #343434
+  BorderColor #888888
+  FontColor #E5E5E5
+}
+skinparam actor {
+  BorderColor #BBBBBB
+  FontColor #E5E5E5
+  BackgroundColor #343434
+}
+skinparam package {
+  BackgroundColor #222222
+  BorderColor #777777
+  FontColor #E5E5E5
+}
+skinparam note {
+  BackgroundColor #303030
+  BorderColor #888888
+  FontColor #DDDDDD
+  FontSize 12
+}
+skinparam legend {
+  BackgroundColor #292929
+  BorderColor #777777
+  FontColor #E5E5E5
+  FontSize 12
+}
+
+package "Public Transport System (PTS)" {
+  package "REAL-TIME STREAM LAYER — Need 1 / implemented" as live {
+    node "Bus Simulation Hosts [1..H]\nLinux / JVM + ZeroC Ice 3.7.9\nCPU: capture/encoding | RAM: frame buffers\nDisk: low, metrics | Network: high image upload" as bus <<device>> {
+      artifact "bus.jar\nBusSimulator: 1..B BusUnit instances" as busjar
+      component "BusUnit + BusCamera\nCapture screenshot; package BusImage\nBus ID, sequence, timestamp, tag, JPEG" as client <<Client>>
+      component "BusCameraProxy\nDiscovery, registration, heartbeat, retry" as client_proxy <<ClientSideProxy>>
+      component "BusAlertReceiver\nBusObserver callback" as observer <<Observer>>
+      client -right-> client_proxy : local Java call
+    }
+
+    node "Broker Host\nLinux / JVM + ZeroC Ice 3.7.9\nCPU/RAM: registry scales with fleet\nDisk: low | Network: control messages" as broker <<device>> {
+      artifact "broker.jar / BrokerServer" as brokerjar
+      component "ServiceBrokerImpl\nService locator + bus/display registries\nRegistryListener callbacks\nAttach/detach; heartbeat expiry" as registry <<Broker>>
+      note bottom of registry
+        <b>Direct-call Broker variant</b>
+        Broker resolves OCC and distributes callback proxies.
+        Image payloads bypass the broker.
+        Known endpoint: TCP 6969; other ports are dynamic.
+      end note
+    }
+
+    node "OCC Ingestion Host\nLinux / JVM + ZeroC Ice 3.7.9\nCPU: image handling/thumbnails | RAM: concurrent frames\nDisk: high archive writes | Network: ingest + fan-out" as occ <<device>> {
+      artifact "occ.jar / OCCServer\nIce server pool: 8 threads by default" as occjar
+      component "OCCIngestionProxy\nOCCIngestion + RegistryListener\nIce unmarshalling; payload dispatch" as ingress <<ServerSideProxy>>
+      component "ImageArchive\nCreate storage/<busId>/; persist JPEG" as archive <<ConcreteServer>>
+      component "AlertDispatcher\nBus callbacks + operator display updates\nSeparate display pool: 2 threads" as dispatch <<ConcreteServer>>
+      ingress -down-> archive : local call: save first
+      archive -[hidden]right- dispatch
+      ingress -down-> dispatch : local call: route after save
+    }
+
+    node "Live Image Storage\nLab: shared home filesystem / network storage\nCPU: low | RAM: filesystem cache\nDisk: high writes | Network: archive traffic" as images <<storage>> {
+      artifact "./storage/<busId>/\nTAG-timestamp_seq.jpg" as imagefiles
+      note bottom of imagefiles
+        NORMAL, RISK, CRITICAL and GENERALINTEREST
+        are all archived. The sequence suffix avoids
+        same-second filename collisions.
+      end note
+    }
+  }
+
+  package "HISTORICAL BATCH LAYER — Need 2 / proposed, not implemented" as batch {
+    node "Dedicated Historical Storage\nS3-compatible object storage / HTTPS\nCPU: low | RAM: cache\nDisk/network: high parallel reads" as historical <<storage>> {
+      artifact "Monthly_GPS_Logs.parquet\nRoute_Geometry.geojson\nExternal historical dataset inputs" as datasets
+      note bottom of datasets
+        Separate disks/storage service from live images.
+        GPS logs are supplied independently; camera JPEGs
+        are not inputs to the speed calculations.
+      end note
+    }
+
+    node "Batch Coordinator Host\nDedicated Linux VM / coordinator process\nCPU: scheduling | RAM: metadata/task state\nDisk: durable task state | Network: task descriptors" as coordinator <<device>> {
+      artifact "Coordinator service (proposed)" as coord_artifact
+      component "Task Partitioner & Scheduler\nLine / direction / bus-trip / time windows\nTrack expected task IDs and job completion" as partitioner <<Master>>
+      queue "Durable Workload Queue\nAMQP over TCP; dynamic worker pull" as task_queue
+      partitioner -down-> task_queue : enqueue job/task IDs, row groups,\nboundary sample and geometry references
+      note bottom of task_queue
+        Workers ACK only after results commit.
+        Expired unacknowledged tasks are redelivered
+        with the same job/task ID; renew leases for long tasks.
+        Ready workers claim tasks to balance workload.
+      end note
+      note top of partitioner
+        <b>Independent tasks</b>
+        Input grouped by bus/trip and ordered by timestamp.
+        Include the preceding same-trip GPS sample when available.
+        A GPS pair belongs only to the window of its later sample.
+        Include the matching read-only route geometry.
+        Preprocessing must prepare this ordering before dispatch.
+      end note
+    }
+
+    node "Worker Hosts [1..N] — independent replicas\nDedicated Linux hosts / container runtime\nCPU: high vector math | RAM: bounded input batches\nDisk: optional cache | Network: high dataset reads" as workers <<device>> {
+      artifact "Speed worker container (proposed)" as worker_artifact
+      component "SIMD Speed Calculator\nIndependent task execution\nContiguous distance/time arrays in local RAM" as calculator <<Worker>>
+      note bottom of calculator
+        <b>Flynn: MIMD cluster / SPMD workers</b>
+        Workers run the same program independently.
+        CPU SIMD instructions process several values per instruction
+        <b>inside each worker</b>; no cluster-wide lockstep.
+        <b>NORMA across nodes:</b> each node has private RAM.
+        Local CPU cores may share that node's RAM.
+        Storage, network and database capacity limit scaling.
+      end note
+    }
+
+    node "Batch Results & Aggregation Host\nDedicated Linux VM / PostgreSQL + aggregation service\nCPU: grouping | RAM: query/aggregation buffers\nDisk: batch writes/queries | Network: worker results" as results <<device>> {
+      artifact "Aggregation service (proposed)" as agg_artifact
+      component "Route Summary Aggregator" as aggregator
+      database "Historical_Route_Velocities\nTask partials + final summaries" as velocities
+      aggregator -right-> velocities : SQL: read partials; upsert summaries
+      note bottom of velocities
+        <b>Safe retries and aggregation</b>
+        Atomic upsert keyed by job, task and output group;
+        a retry replaces a partial, never adds it twice.
+        Aggregate only when all expected tasks are complete.
+        Group by line, direction and reporting window;
+        speed = total distance / total elapsed time.
+        Final summaries are unique by job and output group.
+      end note
+    }
+  }
+
+  package "OCC OPERATIONS — shared operational context" as operations {
+    node "Operator Workstations [2]\nLinux / JVM + Swing + ZeroC Ice 3.7.9\nCPU: GUI/image decoding | RAM: fleet tiles + alerts\nDisk: optional critical-image copies | Network: pushed frames" as stations <<device>> {
+      artifact "display.jar / OperatorDisplayStation\nImplemented Need 1 client" as displayjar
+      component "DisplayController\nOperatorDisplay callback" as controller <<Controller>>
+      component "FleetModel\nFleet membership, frames, critical alerts" as model <<Model>>
+      component "FleetWallView + ConsoleView" as views <<View>>
+      controller -down-> model : local model updates
+      model -down-> views : local listener notifications
+    }
+    node "Analytics Workstation\nProposed separate OCC reporting client\nDesktop runtime / PostgreSQL driver\nCPU: reporting | RAM: result pages\nDisk: low, exports | Network: summary queries" as reporting <<device>> {
+      artifact "Analytics client (proposed)\nNot part of display.jar" as report_artifact
+      component "Historical Route Report Viewer" as report_view
+    }
+    actor "OCC Operators\nLive safety monitoring + historical route planning" as operators
+    operators -up- views : monitor live fleet
+    operators -up- report_view : inspect historical speeds
+  }
+
+  ' Network communication paths are drawn between deployment nodes to keep
+  ' middleware paths distinct from local component calls.
+  bus -right-> broker : Ice/TCP: register observer,\nheartbeat, locate OCC; unregister
+  broker -down-> occ : Ice/TCP: registry callback proxies\n(bus/display attach and detach)
+  occ -up-> broker : Ice/TCP: register/unregister OCC endpoint
+  bus -down-> occ : Ice/TCP direct call: sendBusImage\nJPEG + metadata; return after storage/routing dispatch
+  occ -up-> bus : Ice/TCP asynchronous oneway callbacks\nGENERALINTEREST: all buses\nCRITICAL ACTION: originating bus only
+  occ -down-> images : filesystem writes via mounted network storage\n(exact lab mount protocol is environment-dependent)
+  occ -down-> stations : Ice/TCP: full CRITICAL images + throttled thumbnails
+  stations -up-> broker : Ice/TCP: register/unregister display callback
+  broker -down-> stations : Ice/TCP: busJoined / busLeft
+
+  coordinator -up-> historical : S3/HTTPS: Parquet metadata\nand route geometry references
+  workers -up-> coordinator : AMQP/TCP: claim tasks, renew lease, ACK\nqueue returns task descriptors
+  workers -up-> historical : S3/HTTPS: assigned Parquet row groups\n+ preceding sample + matching route geometry
+  workers -down-> results : PostgreSQL/TCP (JDBC): atomic task partial upsert\ndistance/time totals + stable job/task/group keys
+  coordinator -down-> results : PostgreSQL/TCP: persist expected tasks/completion\nrelease completed job for aggregation
+  reporting -up-> results : PostgreSQL/TCP: read final route summaries only
+
+  ' Invisible positioning only; these do not imply runtime communication.
+  broker -[hidden]right- historical
+  occ -[hidden]right- workers
+  images -[hidden]right- results
+  stations -[hidden]right- reporting
+}
+
+legend bottom
+  <b>Scope and notation</b>
+  One integrated PTS deployment: implemented Need 1 + proposed Need 2 + shared OCC operations.
+  Solid arrows: calls/access in the labelled direction; responses are implicit. Unarrowed lines: operator interaction.
+  Note attachments are explanatory, not data paths. Multiplicity denotes deployed replicas/instances.
+  Need 1 uses BusSystem.ice contracts and generated Ice proxies; .ice is a build-time contract, not a running service.
+  BusSimulator can host several simulated buses per JVM; the deployment does not require one machine per bus.
+  Need 2 has dedicated compute and storage; no batch read/write path uses the live image filesystem.
+  Shared OCC use does not imply shared databases or an implemented image-to-GPS pipeline.
+  Qualitative node loads are estimates; benchmark measured Need 1 throughput, latency, jitter and success separately.
+  Lab broker/OCC services may share a host in the demo; logical deployment roles are shown separately here.
+endlegend
+@enduml
