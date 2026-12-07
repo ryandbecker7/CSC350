@@ -104,14 +104,14 @@ package "Historical Batch Processing Layer (Need 2 - Isolated from Live Stream)"
     partitioner -down-> task_queue : 2. Enqueue Partitioned Tasks\n(by LineID, Direction, Time)
   }
 
-  node "Worker Compute Cluster (1..N Nodes)\n<<Containerized Linux Cluster - Multi-Core>>\n[Load: High CPU / Vectorized Math]" as cluster {
+  node "Worker Compute Cluster (1..N Nodes)\n<<Containerized Linux Cluster - Multi-Core>>\nMIMD Cluster / SPMD Workers\n[Load: High CPU / Vectorized Math]" as cluster {
 
-    node "Worker Node 1\n<<Private Local RAM - NORMA>>" as w1 {
-      component "SIMD Speed Calculator\n(Identical Kernel on Slice 1)" as calc1
+    node "Worker Node 1\n<<Private Local RAM - NORMA>>\nIndependent Task Execution" as w1 {
+      component "SIMD Speed Calculator\n(CPU Vector Instructions on Partition 1)\nContiguous Distance / Time Arrays in Local RAM" as calc1
     }
 
-    node "Worker Node N\n<<Private Local RAM - NORMA>>" as wn {
-      component "SIMD Speed Calculator\n(Identical Kernel on Slice N)" as calcn
+    node "Worker Node N\n<<Private Local RAM - NORMA>>\nIndependent Task Execution" as wn {
+      component "SIMD Speed Calculator\n(CPU Vector Instructions on Partition N)\nContiguous Distance / Time Arrays in Local RAM" as calcn
     }
   }
 
@@ -136,12 +136,14 @@ package "Historical Batch Processing Layer (Need 2 - Isolated from Live Stream)"
 
   ' Theoretical Notes required by Rubric
   note as simd_note
-    <b>Flynn Taxonomy (SIMD):</b>
-    Implements SIMD at the data-parallel level. Every worker node executes
-    the exact same velocity-calculation instruction pipeline simultaneously
-    across non-overlapping partitions of GPS logs.
-    <i>(Note: Physically deployed across independent nodes [MIMD],
-    operating computationally as lockstep data-parallel SIMD).</i>
+    <b>Flynn Taxonomy (SIMD within Workers):</b>
+    The Master-Worker cluster is a distributed-memory MIMD system.
+    Workers independently execute the same program on different GPS
+    partitions (SPMD), with private memory across worker nodes.
+    Within each worker, CPU SIMD vector instructions calculate multiple
+    speeds per instruction using batches of distance and time values
+    stored in contiguous local-memory arrays.
+    <i>SIMD applies within each worker; the cluster does not run in lockstep.</i>
   end note
 
   note as norma_note
